@@ -1,0 +1,278 @@
+# streamlit_app.py
+
+
+
+import streamlit as st
+
+import requests
+
+import os
+
+from io import BytesIO
+
+
+
+### CONFIG ###
+
+IBM_WATSONX_API_URL = "https://api.ibm.com/watsonx/granite/v1/generate"
+
+IBM_WATSON_TTS_URL = "https://api.us-south.text-to-speech.watson.cloud.ibm.com/v1/synthesize"
+
+IBM_WATSONX_API_KEY = st.secrets["watsonx_api_key"]  # Add to Streamlit secrets
+
+IBM_WATSON_TTS_API_KEY = st.secrets["watson_tts_api_key"]  # Add to Streamlit secrets
+
+
+
+SUPPORTED_TONES = {
+
+    "Neutral": "",
+
+    "Suspenseful": "Rephrase the following into a suspenseful narration, preserving meaning and detail:",
+
+    "Inspiring": "Rewrite the following into an inspiring style, keeping meaning intact and enhancing positivity:",
+
+}
+
+
+
+VOICES = {
+
+    "Lisa (Female US)": "en-US_LisaV3Voice",
+
+    "Michael (Male US)": "en-US_MichaelV3Voice",
+
+    "Allison (Female US)": "en-US_AllisonV3Voice"
+
+}
+
+
+
+
+
+### FUNCTIONS ###
+
+def rewrite_text_ibm_watsonx(input_text, tone):
+
+    prompt = SUPPORTED_TONES[tone] + "\n\n" + input_text if SUPPORTED_TONES[tone] else input_text
+
+    headers = {
+
+        "Content-Type": "application/json",
+
+        "Authorization": f"Bearer {IBM_WATSONX_API_KEY}"
+
+    }
+
+    payload = {
+
+        "prompt": prompt,
+
+        "max_tokens": 1200,
+
+        "temperature": 0.7,
+
+        "top_p": 0.9
+
+    }
+
+    response = requests.post(IBM_WATSONX_API_URL, headers=headers, json=payload)
+
+    if response.status_code == 200:
+
+        return response.json()["generated_text"]
+
+    else:
+
+        st.error("Failed to rewrite text with IBM Watsonx. Check your API Key and input length.")
+
+        st.stop()
+
+
+
+
+
+def synthesize_audio_ibm_watson(text, voice):
+
+    headers = {
+
+        "Content-Type": "application/json",
+
+    }
+
+    auth = ("apikey", IBM_WATSON_TTS_API_KEY)
+
+    payload = {
+
+        "text": text,
+
+        "voice": VOICES[voice],
+
+        "accept": "audio/mp3"
+
+    }
+
+    response = requests.post(IBM_WATSON_TTS_URL, headers=headers, auth=auth, json=payload)
+
+    if response.status_code == 200:
+
+        return response.content
+
+    else:
+
+        st.error("Failed to synthesize audio: Check TTS API credentials/usage.")
+
+        st.stop()
+
+
+
+
+
+def load_text_file(uploaded_file):
+
+    if uploaded_file is not None:
+
+        content = uploaded_file.read().decode("utf-8")
+
+        return content
+
+    return ""
+
+
+
+
+
+### STREAMLIT APP ###
+
+st.set_page_config(page_title="EchoVerse AI - Audiobook Creation", layout="centered")
+
+
+
+st.title("📖 EchoVerse: AI-Powered Audiobook Creation")
+
+st.write(
+
+    "Transform your text into engaging audiobooks with adaptive tone and high-quality narration. "
+
+    "Built using IBM Watsonx Granite LLM and Watson TTS."
+
+)
+
+
+
+col1, col2 = st.columns(2)
+
+
+
+with col1:
+
+    st.header("Input Content")
+
+    item = st.radio("Upload a .txt file or paste text", ["Paste text", "Upload .txt"])
+
+    if item == "Paste text":
+
+        input_text = st.text_area("Enter or paste content here", height=200)
+
+    else:
+
+        uploaded_file = st.file_uploader("Choose a .txt file", type="txt")
+
+        input_text = load_text_file(uploaded_file)
+
+
+
+    tone = st.selectbox("Select Tone", list(SUPPORTED_TONES.keys()))
+
+    voice = st.selectbox("Select Voice", list(VOICES.keys()))
+
+
+
+    st.session_state.go = st.button("Generate Audiobook")
+
+
+
+with col2:
+
+    st.header("Instructions")
+
+    st.markdown(
+
+        """
+
+        - Paste or upload your text content.
+
+        - Select desired tone and voice.
+
+        - Click 'Generate Audiobook' to:
+
+            - Rewrite text in chosen tone.
+
+            - Generate natural audio narration.
+
+        - Compare original and adapted texts.
+
+        - Listen or download the .mp3 file.
+
+        """
+
+    )
+
+
+
+if st.session_state.get("go"):
+
+    if not input_text.strip():
+
+        st.warning("No input content provided.")
+
+    else:
+
+        with st.spinner("Rewriting text..."):
+
+            rewritten = rewrite_text_ibm_watsonx(input_text, tone)
+
+
+
+        st.markdown("### Side-by-Side Comparison")
+
+        subcol1, subcol2 = st.columns(2)
+
+        with subcol1:
+
+            st.markdown("**Original Text**")
+
+            st.text_area("Original", input_text, height=200, disabled=True)
+
+        with subcol2:
+
+            st.markdown("**Tone-Adapted Text**")
+
+            st.text_area(f"{tone} Style", rewritten, height=200, disabled=True)
+
+
+
+        with st.spinner("Synthesizing Audio..."):
+
+            audio_content = synthesize_audio_ibm_watson(rewritten, voice)
+
+        
+
+        if audio_content:
+
+            st.markdown("### Audio Preview & Download")
+
+            st.audio(audio_content, format="audio/mp3")
+
+            st.download_button(
+
+                label="Download MP3",
+
+                data=audio_content,
+
+                file_name="echoverse_narration.mp3",
+
+                mime="audio/mp3",
+
+            )
+
